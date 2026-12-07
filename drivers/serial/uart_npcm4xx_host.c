@@ -74,7 +74,9 @@ LOG_MODULE_REGISTER(uart_npcm4xx_host, LOG_LEVEL_ERR);
 #define IER_ETBEI BIT(1) /* Enable Transmit Holding Reg. Empty Interrupt */
 #define IER_ELSI  BIT(2) /* Enable Receiver Line Status Interrupt */
 
-#define IIR_NIP BIT(0) /* No Interrupt Pending (1 = no interrupt) */
+#define IIR_NIP     BIT(0) /* No Interrupt Pending (1 = no interrupt) */
+#define IIR_ID_MASK 0x0f
+#define IIR_ID_RDA  0x04 /* Received data at or above the FIFO trigger level */
 
 #define FCR_FIFO_EN  BIT(0)
 #define FCR_RCVRCLR  BIT(1)
@@ -108,6 +110,18 @@ LOG_MODULE_REGISTER(uart_npcm4xx_host, LOG_LEVEL_ERR);
  */
 #define NPCM4XX_HOST_UART_POLL_OUT_TIMEOUT_US 1000
 
+/*
+ * Every register access is a C2H transaction (about 15 us with interrupts
+ * locked), so the driver avoids reading LSR before each byte:
+ * - LSR.THRE means the whole TX FIFO is empty, so after seeing it up to
+ *   TX_BURST bytes are written without another LSR read;
+ * - IIR = RDA means the RX FIFO holds at least the trigger level
+ *   (FCR_FIFO_8: 8 bytes), so that many bytes are read without LSR.
+ * Both are standard 16550 FIFO behaviour.
+ */
+#define NPCM4XX_HOST_UART_TX_BURST 16
+#define NPCM4XX_HOST_UART_RX_TRIG  8
+
 struct uart_npcm4xx_host_config {
 	const struct device *c2h_dev;
 	SIB_DEVICE_T sib_dev;
@@ -118,6 +132,8 @@ struct uart_npcm4xx_host_config {
 
 struct uart_npcm4xx_host_data {
 	struct uart_config uart_config;
+	/* TX FIFO slots known to be free since LSR.THRE was last seen */
+	uint8_t tx_room;
 #ifdef CONFIG_UART_INTERRUPT_DRIVEN
 	uart_irq_callback_user_data_t user_cb;
 	void *user_data;
@@ -128,6 +144,11 @@ struct uart_npcm4xx_host_data {
 	 * uart_npcm4xx_host_activate_ldn() writes this value back.
 	 */
 	uint8_t ier;
+	/* RX FIFO bytes known to be present without reading LSR */
+	uint8_t rx_known;
+	/* IIR read by the shared ISR, handed to irq_update/irq_is_pending */
+	bool iir_valid;
+	uint8_t iir;
 #endif
 };
 
@@ -147,6 +168,16 @@ static inline void host_uart_reg_write(const struct device *dev, uint8_t offset,
 
 static int uart_npcm4xx_host_poll_in(const struct device *dev, unsigned char *c)
 {
+#ifdef CONFIG_UART_INTERRUPT_DRIVEN
+	struct uart_npcm4xx_host_data *data = dev->data;
+
+	if (data->rx_known) {
+		data->rx_known--;
+		*c = host_uart_reg_read(dev, REG_RBR);
+		return 0;
+	}
+#endif
+
 	if (!(host_uart_reg_read(dev, REG_LSR) & LSR_RXRDY)) {
 		return -1;
 	}
@@ -156,11 +187,44 @@ static int uart_npcm4xx_host_poll_in(const struct device *dev, unsigned char *c)
 	return 0;
 }
 
+/* Claim one TX FIFO slot that is known to be free, without reading LSR */
+static bool host_uart_tx_claim(const struct device *dev)
+{
+	struct uart_npcm4xx_host_data *data = dev->data;
+	unsigned int key = irq_lock();
+	bool ok = data->tx_room > 0;
+
+	if (ok) {
+		data->tx_room--;
+	}
+	irq_unlock(key);
+
+	return ok;
+}
+
+/* Read LSR once; on THRE the whole TX FIFO is free */
+static bool host_uart_tx_refill(const struct device *dev)
+{
+	struct uart_npcm4xx_host_data *data = dev->data;
+
+	if (!(host_uart_reg_read(dev, REG_LSR) & LSR_THRE)) {
+		return false;
+	}
+
+	unsigned int key = irq_lock();
+
+	data->tx_room = NPCM4XX_HOST_UART_TX_BURST;
+	irq_unlock(key);
+
+	return true;
+}
+
 static void uart_npcm4xx_host_poll_out(const struct device *dev, unsigned char c)
 {
-	for (int i = 0; i < NPCM4XX_HOST_UART_POLL_OUT_TIMEOUT_US; i++) {
-		if (host_uart_reg_read(dev, REG_LSR) & LSR_THRE) {
-			break;
+	for (int i = 0; !host_uart_tx_claim(dev) && i < NPCM4XX_HOST_UART_POLL_OUT_TIMEOUT_US;
+	     i++) {
+		if (host_uart_tx_refill(dev)) {
+			continue;
 		}
 		k_busy_wait(1);
 	}
@@ -249,6 +313,11 @@ static int uart_npcm4xx_host_configure(const struct device *dev, const struct ua
 	host_uart_reg_write(dev, REG_MCR, MCR_DTR | MCR_RTS | MCR_OUT2);
 	host_uart_reg_write(dev, REG_FCR, FCR_FIFO_8 | FCR_FIFO_EN | FCR_RCVRCLR | FCR_XMITCLR);
 
+	/* The FIFOs were just cleared */
+	data->tx_room = 0;
+#ifdef CONFIG_UART_INTERRUPT_DRIVEN
+	data->rx_known = 0;
+#endif
 	data->uart_config = *cfg;
 
 	return 0;
@@ -268,23 +337,46 @@ static int uart_npcm4xx_host_fifo_fill(const struct device *dev, const uint8_t *
 {
 	int n = 0;
 
-	while (n < len && (host_uart_reg_read(dev, REG_LSR) & LSR_THRE)) {
+	while (n < len) {
+		if (!host_uart_tx_claim(dev) &&
+		    !(host_uart_tx_refill(dev) && host_uart_tx_claim(dev))) {
+			break;
+		}
 		host_uart_reg_write(dev, REG_THR, tx_data[n++]);
 	}
 
 	return n;
 }
 
-static int uart_npcm4xx_host_fifo_read(const struct device *dev, uint8_t *rx_data, const int size)
+/* True if at least one RX byte is known to be present; reads LSR if needed */
+static bool host_uart_rx_avail(const struct device *dev)
 {
-	int n = 0;
+	struct uart_npcm4xx_host_data *data = dev->data;
 	uint8_t lsr;
 
-	while (n < size && ((lsr = host_uart_reg_read(dev, REG_LSR)) & LSR_RXRDY)) {
-		if (lsr & LSR_OE) {
-			LOG_WRN("Host UART RX FIFO overrun");
-		}
+	if (data->rx_known) {
+		return true;
+	}
+
+	lsr = host_uart_reg_read(dev, REG_LSR);
+	if (lsr & LSR_OE) {
+		LOG_WRN("Host UART RX FIFO overrun");
+	}
+	if (lsr & LSR_RXRDY) {
+		data->rx_known = 1;
+	}
+
+	return data->rx_known;
+}
+
+static int uart_npcm4xx_host_fifo_read(const struct device *dev, uint8_t *rx_data, const int size)
+{
+	struct uart_npcm4xx_host_data *data = dev->data;
+	int n = 0;
+
+	while (n < size && host_uart_rx_avail(dev)) {
 		rx_data[n++] = host_uart_reg_read(dev, REG_RBR);
+		data->rx_known--;
 	}
 
 	return n;
@@ -336,7 +428,7 @@ static void uart_npcm4xx_host_irq_rx_disable(const struct device *dev)
 
 static int uart_npcm4xx_host_irq_rx_ready(const struct device *dev)
 {
-	return !!(host_uart_reg_read(dev, REG_LSR) & LSR_RXRDY);
+	return host_uart_rx_avail(dev);
 }
 
 static void uart_npcm4xx_host_irq_err_enable(const struct device *dev)
@@ -349,14 +441,39 @@ static void uart_npcm4xx_host_irq_err_disable(const struct device *dev)
 	host_uart_ier_update(dev, 0, IER_ELSI);
 }
 
+/* Read IIR once and note how many RX bytes it guarantees */
+static uint8_t host_uart_iir_read(const struct device *dev)
+{
+	struct uart_npcm4xx_host_data *data = dev->data;
+	uint8_t iir = host_uart_reg_read(dev, REG_IIR);
+
+	if ((iir & IIR_ID_MASK) == IIR_ID_RDA && data->rx_known < NPCM4XX_HOST_UART_RX_TRIG) {
+		data->rx_known = NPCM4XX_HOST_UART_RX_TRIG;
+	}
+	data->iir = iir;
+
+	return iir;
+}
+
 static int uart_npcm4xx_host_irq_is_pending(const struct device *dev)
 {
-	return !(host_uart_reg_read(dev, REG_IIR) & IIR_NIP);
+	struct uart_npcm4xx_host_data *data = dev->data;
+
+	if (data->iir_valid) {
+		return !(data->iir & IIR_NIP);
+	}
+
+	return !(host_uart_iir_read(dev) & IIR_NIP);
 }
 
 static int uart_npcm4xx_host_irq_update(const struct device *dev)
 {
-	ARG_UNUSED(dev);
+	struct uart_npcm4xx_host_data *data = dev->data;
+
+	/* Outside the ISR, sample IIR so irq_is_pending/rx_ready see fresh state */
+	if (!data->iir_valid) {
+		host_uart_iir_read(dev);
+	}
 
 	return 1;
 }
@@ -420,9 +537,21 @@ static void uart_npcm4xx_host_isr(const void *arg)
 		const struct device *dev = uart_npcm4xx_host_devices[i];
 		struct uart_npcm4xx_host_data *data = dev->data;
 
-		if (data->user_cb) {
-			data->user_cb(dev, data->user_data);
+		if (!data->user_cb) {
+			continue;
 		}
+
+		/*
+		 * One IIR read per instance: skip the callback (and its LSR
+		 * reads) when this UART has nothing pending.
+		 */
+		if (host_uart_iir_read(dev) & IIR_NIP) {
+			continue;
+		}
+
+		data->iir_valid = true;
+		data->user_cb(dev, data->user_data);
+		data->iir_valid = false;
 	}
 }
 #endif /* CONFIG_UART_INTERRUPT_DRIVEN */
