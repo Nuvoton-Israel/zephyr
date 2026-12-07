@@ -35,40 +35,49 @@ struct c2h_npcm_config {
 };
 
 /* host core-to-host interface local functions */
-static void host_c2h_wait_write_done(const struct device *dev)
+/*
+ * Wait for a C2H transaction bit to clear. Every host module register access
+ * runs through here several times with interrupts locked, so the common case
+ * (bit already clear) returns without reading the cycle counter, and the
+ * timeout is checked only every C2H_POLLS_PER_TIMEOUT_CHECK polls.
+ */
+#define C2H_POLLS_PER_TIMEOUT_CHECK 32
+
+static void host_c2h_wait_bit_clear(const struct device *dev, uint8_t bit, const char *what)
 {
 	const struct c2h_npcm_config *cfg = (const struct c2h_npcm_config *)dev->config;
 	struct c2h_reg *const inst_c2h = cfg->inst_c2h;
-	uint32_t elapsed_cycles;
-	uint32_t start_cycles = k_cycle_get_32();
-	uint32_t max_wait_cycles =
-			k_us_to_cyc_ceil32(NPCM4XX_C2H_TRANSACTION_TIMEOUT_US);
+	uint32_t start_cycles;
+	uint32_t max_wait_cycles;
 
-	while (IS_BIT_SET(inst_c2h->SIBCTRL, NPCM4XX_SIBCTRL_CSWR)) {
-		elapsed_cycles = k_cycle_get_32() - start_cycles;
-		if (elapsed_cycles > max_wait_cycles) {
-			LOG_ERR("c2h write transaction expired!");
-			break;
+	if (!IS_BIT_SET(inst_c2h->SIBCTRL, bit)) {
+		return;
+	}
+
+	start_cycles = k_cycle_get_32();
+	max_wait_cycles = k_us_to_cyc_ceil32(NPCM4XX_C2H_TRANSACTION_TIMEOUT_US);
+
+	while (true) {
+		for (int i = 0; i < C2H_POLLS_PER_TIMEOUT_CHECK; i++) {
+			if (!IS_BIT_SET(inst_c2h->SIBCTRL, bit)) {
+				return;
+			}
+		}
+		if (k_cycle_get_32() - start_cycles > max_wait_cycles) {
+			LOG_ERR("c2h %s transaction expired!", what);
+			return;
 		}
 	}
 }
 
+static void host_c2h_wait_write_done(const struct device *dev)
+{
+	host_c2h_wait_bit_clear(dev, NPCM4XX_SIBCTRL_CSWR, "write");
+}
+
 static void host_c2h_wait_read_done(const struct device *dev)
 {
-	const struct c2h_npcm_config *cfg = (const struct c2h_npcm_config *)dev->config;
-	struct c2h_reg *const inst_c2h = cfg->inst_c2h;
-	uint32_t elapsed_cycles;
-	uint32_t start_cycles = k_cycle_get_32();
-	uint32_t max_wait_cycles =
-			k_us_to_cyc_ceil32(NPCM4XX_C2H_TRANSACTION_TIMEOUT_US);
-
-	while (IS_BIT_SET(inst_c2h->SIBCTRL, NPCM4XX_SIBCTRL_CSRD)) {
-		elapsed_cycles = k_cycle_get_32() - start_cycles;
-		if (elapsed_cycles > max_wait_cycles) {
-			LOG_ERR("c2h read transaction expired!");
-			break;
-		}
-	}
+	host_c2h_wait_bit_clear(dev, NPCM4XX_SIBCTRL_CSRD, "read");
 }
 
 void __c2h_config_reg_access(const struct device *dev, SIB_DEVICE_T device,
