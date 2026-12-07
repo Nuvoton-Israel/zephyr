@@ -121,6 +121,13 @@ struct uart_npcm4xx_host_data {
 #ifdef CONFIG_UART_INTERRUPT_DRIVEN
 	uart_irq_callback_user_data_t user_cb;
 	void *user_data;
+	/*
+	 * IER as requested by the irq_*_enable/disable calls. The registers are
+	 * not reachable before the LDN is activated, so a write made earlier
+	 * (for example by a user that enables RX at boot) is lost;
+	 * uart_npcm4xx_host_activate_ldn() writes this value back.
+	 */
+	uint8_t ier;
 #endif
 };
 
@@ -283,19 +290,32 @@ static int uart_npcm4xx_host_fifo_read(const struct device *dev, uint8_t *rx_dat
 	return n;
 }
 
+/* Set and clear IER bits in the cached copy and in the register */
+static void host_uart_ier_update(const struct device *dev, uint8_t set, uint8_t clear)
+{
+	struct uart_npcm4xx_host_data *data = dev->data;
+	unsigned int key = irq_lock();
+
+	data->ier = (data->ier & ~clear) | set;
+	host_uart_reg_write(dev, REG_IER, data->ier);
+	irq_unlock(key);
+}
+
 static void uart_npcm4xx_host_irq_tx_enable(const struct device *dev)
 {
-	host_uart_reg_write(dev, REG_IER, host_uart_reg_read(dev, REG_IER) | IER_ETBEI);
+	host_uart_ier_update(dev, IER_ETBEI, 0);
 }
 
 static void uart_npcm4xx_host_irq_tx_disable(const struct device *dev)
 {
-	host_uart_reg_write(dev, REG_IER, host_uart_reg_read(dev, REG_IER) & ~IER_ETBEI);
+	host_uart_ier_update(dev, 0, IER_ETBEI);
 }
 
 static int uart_npcm4xx_host_irq_tx_ready(const struct device *dev)
 {
-	return (host_uart_reg_read(dev, REG_IER) & IER_ETBEI) &&
+	struct uart_npcm4xx_host_data *data = dev->data;
+
+	return (data->ier & IER_ETBEI) &&
 	       (host_uart_reg_read(dev, REG_LSR) & LSR_THRE);
 }
 
@@ -306,12 +326,12 @@ static int uart_npcm4xx_host_irq_tx_complete(const struct device *dev)
 
 static void uart_npcm4xx_host_irq_rx_enable(const struct device *dev)
 {
-	host_uart_reg_write(dev, REG_IER, host_uart_reg_read(dev, REG_IER) | IER_ERBFI);
+	host_uart_ier_update(dev, IER_ERBFI, 0);
 }
 
 static void uart_npcm4xx_host_irq_rx_disable(const struct device *dev)
 {
-	host_uart_reg_write(dev, REG_IER, host_uart_reg_read(dev, REG_IER) & ~IER_ERBFI);
+	host_uart_ier_update(dev, 0, IER_ERBFI);
 }
 
 static int uart_npcm4xx_host_irq_rx_ready(const struct device *dev)
@@ -321,12 +341,12 @@ static int uart_npcm4xx_host_irq_rx_ready(const struct device *dev)
 
 static void uart_npcm4xx_host_irq_err_enable(const struct device *dev)
 {
-	host_uart_reg_write(dev, REG_IER, host_uart_reg_read(dev, REG_IER) | IER_ELSI);
+	host_uart_ier_update(dev, IER_ELSI, 0);
 }
 
 static void uart_npcm4xx_host_irq_err_disable(const struct device *dev)
 {
-	host_uart_reg_write(dev, REG_IER, host_uart_reg_read(dev, REG_IER) & ~IER_ELSI);
+	host_uart_ier_update(dev, 0, IER_ELSI);
 }
 
 static int uart_npcm4xx_host_irq_is_pending(const struct device *dev)
@@ -412,6 +432,7 @@ int uart_npcm4xx_host_activate_ldn(const struct device *dev)
 	const struct uart_npcm4xx_host_config *config = dev->config;
 	struct uart_npcm4xx_host_data *data = dev->data;
 	uint8_t siocf9, sp_ext, sp_cfg;
+	int ret;
 
 	if (!config->has_ldn) {
 		return 0;
@@ -443,7 +464,13 @@ int uart_npcm4xx_host_activate_ldn(const struct device *dev)
 	sp_cfg |= NPCM4XX_SIOCFG_SP_CFG_CLKSL_14769K;
 	c2h_write_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_SP_CFG, sp_cfg);
 
-	return uart_npcm4xx_host_configure(dev, &data->uart_config);
+	ret = uart_npcm4xx_host_configure(dev, &data->uart_config);
+
+#ifdef CONFIG_UART_INTERRUPT_DRIVEN
+	/* Interrupts enabled before the LDN was reachable take effect now */
+	host_uart_reg_write(dev, REG_IER, data->ier);
+#endif
+	return ret;
 }
 
 static int uart_npcm4xx_host_init(const struct device *dev)
