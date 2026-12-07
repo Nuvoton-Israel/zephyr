@@ -469,6 +469,11 @@ int uart_npcm4xx_host_activate_ldn(const struct device *dev)
 #ifdef CONFIG_UART_INTERRUPT_DRIVEN
 	/* Interrupts enabled before the LDN was reachable take effect now */
 	host_uart_reg_write(dev, REG_IER, data->ier);
+	/*
+	 * Only let the line reach the core once the registers are reachable;
+	 * before that it can sit pending and the ISR storms.
+	 */
+	uart_npcm4xx_host_irq2core_enable(dev);
 #endif
 	return ret;
 }
@@ -483,13 +488,14 @@ static int uart_npcm4xx_host_init(const struct device *dev)
 	}
 
 #ifdef CONFIG_UART_INTERRUPT_DRIVEN
+	/* Publish the device before any IRQ can reach the ISR. */
+	uart_npcm4xx_host_devices[uart_npcm4xx_host_device_count] = dev;
 	if (uart_npcm4xx_host_device_count == 0) {
 		IRQ_CONNECT(DT_INST_IRQN(0), DT_INST_IRQ(0, priority), uart_npcm4xx_host_isr, NULL,
 			    0);
 		irq_enable(DT_INST_IRQN(0));
 	}
-	uart_npcm4xx_host_irq2core_enable(dev);
-	uart_npcm4xx_host_devices[uart_npcm4xx_host_device_count++] = dev;
+	uart_npcm4xx_host_device_count++;
 #endif
 
 	/*
