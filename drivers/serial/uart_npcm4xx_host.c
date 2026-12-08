@@ -42,6 +42,13 @@ LOG_MODULE_REGISTER(uart_npcm4xx_host, LOG_LEVEL_ERR);
 #define NPCM4XX_SIOCFG_SP_CFG_CLKSL_14769K  (BIT(1) | BIT(0))
 #define NPCM4XX_SIOCFG_CR_SP_EXT             0xF8
 #define NPCM4XX_SIOCFG_SP_EXT_FIFO128_EN     BIT(0)
+/*
+ * CRF8[7:6] FIFO_LEVEL_MODE scales the RX trigger level selected by
+ * FCR[7:6]. With FCR[7:6] = 10b: mode 00b = 8, 01b = 48, 10b = 96 and
+ * 11b = 120 bytes (NPCM400 datasheet, UART FIFO Control Register).
+ */
+#define NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_MASK  (BIT(7) | BIT(6))
+#define NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_48    BIT(6)
 
 /*
  * NPCM4XX_DEVALT_OFFSET(n) = 0x10 + n, so n = 0x22 yields
@@ -116,11 +123,13 @@ LOG_MODULE_REGISTER(uart_npcm4xx_host, LOG_LEVEL_ERR);
  * - LSR.THRE means the whole TX FIFO is empty, so after seeing it up to
  *   TX_BURST bytes are written without another LSR read;
  * - IIR = RDA means the RX FIFO holds at least the trigger level
- *   (FCR_FIFO_8: 8 bytes), so that many bytes are read without LSR.
+ *   (FCR_FIFO_8 with CRF8 FIFO_LEVEL_MODE 01b: 48 of 128 bytes), so that
+ *   many bytes are read without LSR. Shorter tails arrive through the
+ *   RX timeout interrupt.
  * Both are standard 16550 FIFO behaviour.
  */
 #define NPCM4XX_HOST_UART_TX_BURST 16
-#define NPCM4XX_HOST_UART_RX_TRIG  8
+#define NPCM4XX_HOST_UART_RX_TRIG  48
 
 struct uart_npcm4xx_host_config {
 	const struct device *c2h_dev;
@@ -374,9 +383,16 @@ static int uart_npcm4xx_host_fifo_read(const struct device *dev, uint8_t *rx_dat
 	struct uart_npcm4xx_host_data *data = dev->data;
 	int n = 0;
 
+	const struct uart_npcm4xx_host_config *config = dev->config;
+
 	while (n < size && host_uart_rx_avail(dev)) {
-		rx_data[n++] = host_uart_reg_read(dev, REG_RBR);
-		data->rx_known--;
+		size_t burst = MIN((size_t)data->rx_known, (size_t)(size - n));
+
+		/* Known bytes: one C2H lock/setup for the whole burst */
+		sib_read_offset_burst(config->c2h_dev, config->sib_dev, REG_RBR, &rx_data[n],
+				      burst);
+		n += burst;
+		data->rx_known -= burst;
 	}
 
 	return n;
@@ -582,10 +598,11 @@ int uart_npcm4xx_host_activate_ldn(const struct device *dev)
 
 	c2h_write_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_ACTIVATE, NPCM4XX_SIOCFG_ACTIVATE_EN);
 
-	/* Enable 128-byte FIFOs (CRF8 bit 0) */
+	/* Enable 128-byte FIFOs (CRF8 bit 0), RX trigger 48 bytes */
 	sp_ext = c2h_read_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_SP_EXT);
-	c2h_write_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_SP_EXT,
-			      sp_ext | NPCM4XX_SIOCFG_SP_EXT_FIFO128_EN);
+	sp_ext &= ~NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_MASK;
+	sp_ext |= NPCM4XX_SIOCFG_SP_EXT_FIFO128_EN | NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_48;
+	c2h_write_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_SP_EXT, sp_ext);
 
 	/* Select this UART's base clock: 14.769 MHz */
 	sp_cfg = c2h_read_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_SP_CFG);
