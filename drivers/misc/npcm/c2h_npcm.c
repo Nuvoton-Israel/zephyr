@@ -19,6 +19,7 @@
 #include <drivers/espi.h>
 #include <drivers/gpio.h>
 #include <drivers/clock_control.h>
+#include <drivers/misc/npcm/c2h_npcm.h>
 #include <kernel.h>
 #include <soc.h>
 #include "soc_host.h"
@@ -370,6 +371,43 @@ void sib_write_offset(const struct device *dev, SIB_DEVICE_T sib_dev,
 
 	/* Enable interrupts */
 	irq_unlock(key);
+}
+
+int sib_read_offset_burst(const struct device *dev, SIB_DEVICE_T sib_dev, uint8_t offset,
+			  uint8_t *buf, size_t len)
+{
+	const struct c2h_npcm_config *cfg = (const struct c2h_npcm_config *)dev->config;
+	struct c2h_reg *const inst_c2h = cfg->inst_c2h;
+	const struct sib_dev_info *info = sib_get_info(sib_dev);
+	int key;
+
+	if (info == NULL || info->mode != SIB_ACCESS_DIRECT) {
+		return -EINVAL;
+	}
+
+	key = irq_lock();
+	sib_set_host_lock(inst_c2h, info, true);
+	irq_unlock(key);
+
+	/*
+	 * Interrupts are locked for one transaction at a time only, so a
+	 * burst does not delay other interrupts (16-byte UART FIFOs) by more
+	 * than a single access. __c2h_read_reg() sets CRSMAE and IHIOA again
+	 * for every byte, so a C2H access from an interrupt in between does
+	 * not disturb the burst.
+	 */
+	for (size_t i = 0; i < len; i++) {
+		key = irq_lock();
+		buf[i] = __c2h_read_reg(dev, sib_dev, offset);
+		irq_unlock(key);
+	}
+
+	key = irq_lock();
+	inst_c2h->CRSMAE &= (SIB_DEVICE_T)~sib_dev;
+	sib_set_host_lock(inst_c2h, info, false);
+	irq_unlock(key);
+
+	return 0;
 }
 
 uint8_t sib_read_offset(const struct device *dev,
