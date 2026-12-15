@@ -1,0 +1,65 @@
+name: Build
+
+on:
+  pull_request:
+    branches: [npcm-v3.7]
+  push:
+    branches: [npcm-v3.7]
+
+env:
+  ZEPHYR_SDK_VERSION: 0.16.8
+
+jobs:
+  hello_world:
+    name: hello_world ${{ matrix.board }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [npcm400_evb, npcm500_evb]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zephyr_nuvoton
+
+      - name: Install host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build gperf ccache device-tree-compiler cmake wget xz-utils file libmagic1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Create west workspace
+        run: |
+          pip install west
+          west init -l zephyr_nuvoton
+          west update --narrow -o=--depth=1 cmsis
+          pip install -r zephyr_nuvoton/scripts/requirements-base.txt pyelftools
+
+      - name: Cache Zephyr SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/zephyr-sdk-${{ env.ZEPHYR_SDK_VERSION }}
+          key: zephyr-sdk-${{ env.ZEPHYR_SDK_VERSION }}-arm
+
+      - name: Install Zephyr SDK (arm only)
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          cd ~
+          base=https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${ZEPHYR_SDK_VERSION}
+          tarball=zephyr-sdk-${ZEPHYR_SDK_VERSION}_linux-x86_64_minimal.tar.xz
+          wget -q "$base/$tarball"
+          wget -qO - "$base/sha256.sum" | shasum --check --ignore-missing
+          tar xf "$tarball"
+          ~/zephyr-sdk-${ZEPHYR_SDK_VERSION}/setup.sh -t arm-zephyr-eabi -c
+
+      - name: Build
+        run: |
+          export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+          export ZEPHYR_SDK_INSTALL_DIR=$HOME/zephyr-sdk-${ZEPHYR_SDK_VERSION}
+          west -z zephyr_nuvoton build -p always -b ${{ matrix.board }} \
+            zephyr_nuvoton/samples/hello_world
