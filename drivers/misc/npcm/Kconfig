@@ -20,3 +20,10 @@ config C2H_NPCM
 	  SoCs.
 	  Say y if you wish to access host modules
 	  on NPCM SMC.
+
+config C2H_SHELL
+	bool "C2H Shell commands"
+	depends on C2H_NPCM
+	depends on SHELL
+	help
+	  C2H Shell commands
