@@ -24,3 +24,11 @@ properties:
 
             For example the WUI mapping on NPCM4XX would be
                espi-rst-wui = <&wui_espi_rst>;
+
+    pltrst-pin-mode:
+        type: boolean
+        description: |
+            Route PLTRST through the physical PLTRST# function pin
+            (DEV_CTL2.PLTRST_VW_SEL = 0) instead of the eSPI Virtual Wire
+            engine (default). Use this when there is no real eSPI master
+            driving VW_PLTRST, e.g. on a bring-up/test board.

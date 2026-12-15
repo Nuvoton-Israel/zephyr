@@ -43,6 +43,25 @@ int npcm4xx_host_init_subs_core_domain(const struct device *host_bus_dev,
 void npcm4xx_host_init_subs_host_domain(void);
 
 /**
+ * @brief Check whether the host interface is eSPI or LPC.
+ *
+ * Reads the ESPI_EN strapping result (SIOSFR, CR2F bit 7) through the
+ * Core-to-Host interface.
+ *
+ * @retval true if eSPI interface, false if LPC interface.
+ */
+bool npcm4xx_host_is_espi_mode(void);
+
+/**
+ * @brief Get the current PLTRST# status (MSWCTL1.PLTRST_ACT).
+ *
+ * Valid in both LPC (LRESET#) and eSPI mode.
+ *
+ * @retval true if PLTRST# is asserted (low), false if de-asserted.
+ */
+bool npcm4xx_host_pltrst_is_active(void);
+
+/**
  * @brief Reads data from a host sub-module which is updated via eSPI.
  *
  * This routine provides a generic interface to read a host sub-module which

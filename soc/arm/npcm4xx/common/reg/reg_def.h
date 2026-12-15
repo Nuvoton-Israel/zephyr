@@ -172,7 +172,9 @@ struct scfg_reg {
 	volatile uint8_t STRPST;
 	/* 0x002: Reset Control and Status */
 	volatile uint8_t RSTCTL;
-	volatile uint8_t reserved1[3];
+	/* 0x003: Device Control 2 */
+	volatile uint8_t DEV_CTL2;
+	volatile uint8_t reserved1[2];
 	/* 0x006: Device Control 4 */
 	volatile uint8_t DEV_CTL4;
         volatile uint8_t reserved2[4];
@@ -216,6 +218,7 @@ struct scfg_reg {
 #define NPCM4XX_RSTCTL_VCC1_RST_SCRATCH          3
 #define NPCM4XX_RSTCTL_LRESET_PLTRST_MODE        5
 #define NPCM4XX_RSTCTL_HIPRST_MODE               6
+#define NPCM4XX_DEV_CTL2_PLTRST_VW_SEL           5
 #define NPCM4XX_DEV_CTL4_F_SPI_SLLK              2
 #define NPCM4XX_DEV_CTL4_SPI_SP_SEL              4
 #define NPCM4XX_DEV_CTL4_WP_IF                   5
@@ -1072,6 +1075,7 @@ struct espi_reg {
 #define NPCM4XX_ESPIIE_VWUPDIE              8
 #define NPCM4XX_ESPIIE_ESPIRSTIE            9
 #define NPCM4XX_ESPIIE_PLTRSTIE             10
+#define NPCM4XX_ESPIIE_PLTRST_DEASSERTIE    18
 #define NPCM4XX_ESPIIE_AMERRIE              15
 #define NPCM4XX_ESPIIE_AMDONEIE             16
 #define NPCM4XX_ESPIIE_BMTXDONEIE           19
@@ -1089,6 +1093,8 @@ struct espi_reg {
 #define NPCM4XX_ESPIWE_DFRDWE               7
 #define NPCM4XX_ESPIWE_VWUPDWE              8
 #define NPCM4XX_ESPIWE_ESPIRSTWE            9
+#define NPCM4XX_ESPIWE_PLTRSTWE             10
+#define NPCM4XX_ESPIWE_PLTRST_DEASSERTWE    18
 #define NPCM4XX_ESPIWE_PBMRXWE              20
 #define NPCM4XX_ESPIWE_PMSGRXWE             21
 #define NPCM4XX_ESPISTS_IBRST               0

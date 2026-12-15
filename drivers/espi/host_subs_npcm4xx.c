@@ -102,6 +102,7 @@
 
 #include <assert.h>
 #include <drivers/espi.h>
+#include <drivers/espi_npcm4xx.h>
 #include <drivers/gpio.h>
 #include <drivers/clock_control.h>
 #include <kernel.h>
@@ -767,6 +768,30 @@ uint8_t host_c2h_read_io_cfg_reg(uint8_t reg_index)
 	irq_unlock(key);
 
 	return data_val;
+}
+
+/* SuperI/O Strapping Function Result Register (SIOSFR) */
+#define EC_CFG_IDX_SIOSFR          0x2F
+#define EC_CFG_SIOSFR_ESPI_EN      BIT(7)
+
+bool npcm4xx_host_is_espi_mode(void)
+{
+	struct c2h_reg *const inst_c2h = host_sub_cfg.inst_c2h;
+
+	/* Enable Core-to-Host access module */
+	inst_c2h->SIBCTRL |= BIT(NPCM4XX_SIBCTRL_CSAE);
+
+	/* ESPI_EN strap result: 0 = LPC interface, 1 = eSPI interface */
+	return (host_c2h_read_io_cfg_reg(EC_CFG_IDX_SIOSFR) &
+		EC_CFG_SIOSFR_ESPI_EN) != 0;
+}
+
+bool npcm4xx_host_pltrst_is_active(void)
+{
+	struct mswc_reg *const inst_mswc = host_sub_cfg.inst_mswc;
+
+	/* PLTRST_ACT is valid in both LPC and eSPI mode */
+	return IS_BIT_SET(inst_mswc->MSWCTL1, NPCM4XX_MSWCTL1_PLTRST_ACT);
 }
 
 /* Platform specific host sub modules functions */

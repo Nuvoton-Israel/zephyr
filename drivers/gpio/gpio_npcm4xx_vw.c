@@ -36,7 +36,7 @@
 #include "gpio_utils.h"
 
 #include <logging/log.h>
-LOG_MODULE_REGISTER(gpio_npcm4xx_vw_bank, CONFIG_GPIO_LOG_LEVEL);
+LOG_MODULE_REGISTER(gpio_npcm4xx_vw_bank);
 
 #define VW_BANK_NPINS  4U  /* wires per bank register */
 
