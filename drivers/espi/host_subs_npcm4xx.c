@@ -111,6 +111,9 @@
 #include "soc_host.h"
 #include "soc_espi.h"
 #include "soc_miwu.h"
+#if DT_HAS_COMPAT_STATUS_OKAY(nuvoton_npcm4xx_host_uart)
+#include <drivers/serial/uart_npcm4xx_host.h>
+#endif
 
 #include <logging/log.h>
 LOG_MODULE_REGISTER(host_sub_npcm4xx, LOG_LEVEL_ERR);
@@ -906,6 +909,11 @@ int npcm4xx_host_periph_write_request(enum lpc_peripheral_opcode op,
 	return 0;
 }
 
+/* Select+activate the SuperIO LDN of a host UART node if it is enabled */
+#define HOST_UART_ACTIVATE(label)                                                                  \
+	COND_CODE_1(DT_NODE_HAS_STATUS(DT_NODELABEL(label), okay),                                 \
+		    (uart_npcm4xx_host_activate_ldn(DEVICE_DT_GET(DT_NODELABEL(label)));), ())
+
 void npcm4xx_host_init_subs_host_domain(void)
 {
 	struct c2h_reg *const inst_c2h = host_sub_cfg.inst_c2h;
@@ -1046,6 +1054,13 @@ void npcm4xx_host_init_subs_host_domain(void)
 		host_c2h_write_io_cfg_reg(EC_CFG_IDX_CTRL, 0x01);
 #endif
 	}
+
+	HOST_UART_ACTIVATE(host_uart_a);
+	HOST_UART_ACTIVATE(host_uart_b);
+	HOST_UART_ACTIVATE(host_uart_c);
+	HOST_UART_ACTIVATE(host_uart_d);
+	HOST_UART_ACTIVATE(host_uart_e);
+	HOST_UART_ACTIVATE(host_uart_f);
 
 	LOG_DBG("Hos sub-modules configurations are done!");
 }

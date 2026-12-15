@@ -931,6 +931,73 @@
 			status = "disabled";
 		};
 
+		/*
+		 * Legacy Host UART A-F logical devices (SuperIO LDN 02h, 03h,
+		 * 06h, 07h, 09h, 0Ch), reached indirectly through "c2h"
+		 * above. Disabled by default: a board must add the SIN/SOUT
+		 * pinctrl wiring (fun_def_list.h) and set status = "okay"
+		 * before enabling any of these. INT27 is shared by all six.
+		 */
+		host_uart_a: host-uart-a {
+			compatible = "nuvoton,npcm4xx-host-uart";
+			c2h = <&c2h>;
+			sib-dev = <3>; /* SIB_DEV_UARTA */
+			ldn = <2>; /* SuperIO LDN 02h = UART A */
+			interrupts = <27 3>; /* INT27, shared by UART A-F */
+			label = "HOST_UART_A";
+			status = "disabled";
+		};
+
+		host_uart_b: host-uart-b {
+			compatible = "nuvoton,npcm4xx-host-uart";
+			c2h = <&c2h>;
+			sib-dev = <4>; /* SIB_DEV_UARTB */
+			ldn = <3>; /* SuperIO LDN 03h = UART B */
+			interrupts = <27 3>; /* INT27, shared by UART A-F */
+			label = "HOST_UART_B";
+			status = "disabled";
+		};
+
+		host_uart_c: host-uart-c {
+			compatible = "nuvoton,npcm4xx-host-uart";
+			c2h = <&c2h>;
+			sib-dev = <17>; /* SIB_DEV_UARTC */
+			ldn = <6>; /* SuperIO LDN 06h = UART C */
+			interrupts = <27 3>; /* INT27, shared by UART A-F */
+			label = "HOST_UART_C";
+			status = "disabled";
+		};
+
+		host_uart_d: host-uart-d {
+			compatible = "nuvoton,npcm4xx-host-uart";
+			c2h = <&c2h>;
+			sib-dev = <18>; /* SIB_DEV_UARTD */
+			ldn = <7>; /* SuperIO LDN 07h = UART D */
+			interrupts = <27 3>; /* INT27, shared by UART A-F */
+			label = "HOST_UART_D";
+			status = "disabled";
+		};
+
+		host_uart_e: host-uart-e {
+			compatible = "nuvoton,npcm4xx-host-uart";
+			c2h = <&c2h>;
+			sib-dev = <19>; /* SIB_DEV_UARTE */
+			ldn = <9>; /* SuperIO LDN 09h = UART E */
+			interrupts = <27 3>; /* INT27, shared by UART A-F */
+			label = "HOST_UART_E";
+			status = "disabled";
+		};
+
+		host_uart_f: host-uart-f {
+			compatible = "nuvoton,npcm4xx-host-uart";
+			c2h = <&c2h>;
+			sib-dev = <20>; /* SIB_DEV_UARTF */
+			ldn = <12>; /* SuperIO LDN 0Ch = UART F */
+			interrupts = <27 3>; /* INT27, shared by UART A-F */
+			label = "HOST_UART_F";
+			status = "disabled";
+		};
+
 		rtc: rtc_sib{
 			compatible = "nuvoton,npcm-rtc";
 			rtc-wk = <&wui_rtc>;

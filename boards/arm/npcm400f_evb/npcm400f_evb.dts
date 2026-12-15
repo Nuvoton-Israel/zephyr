@@ -67,6 +67,42 @@
 	current-speed = <115200>;
 };
 
+&host_uart_a {
+	current-speed = <115200>;
+	clock-frequency = <14769231>;
+	pinctrl-0 = <&pinctrl_sinouta_default>;
+};
+
+&host_uart_b {
+	current-speed = <115200>;
+	clock-frequency = <14769231>;
+	pinctrl-0 = <&pinctrl_sinoutb_default>;
+};
+
+&host_uart_c {
+	current-speed = <115200>;
+	clock-frequency = <14769231>;
+	pinctrl-0 = <&pinctrl_sinoutc_default>;
+};
+
+&host_uart_d {
+	current-speed = <115200>;
+	clock-frequency = <14769231>;
+	pinctrl-0 = <&pinctrl_sinoutd_default>;
+};
+
+&host_uart_e {
+	current-speed = <115200>;
+	clock-frequency = <14769231>;
+	pinctrl-0 = <&pinctrl_sinoute_default>;
+};
+
+&host_uart_f {
+	current-speed = <115200>;
+	clock-frequency = <14769231>;
+	pinctrl-0 = <&pinctrl_sinoutf_default>;
+};
+
 &twd0 {
 	status = "okay";
 };
