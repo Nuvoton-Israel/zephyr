@@ -44,11 +44,11 @@ LOG_MODULE_REGISTER(uart_npcm4xx_host, LOG_LEVEL_ERR);
 #define NPCM4XX_SIOCFG_SP_EXT_FIFO128_EN     BIT(0)
 /*
  * CRF8[7:6] FIFO_LEVEL_MODE scales the RX trigger level selected by
- * FCR[7:6]. With FCR[7:6] = 10b: mode 00b = 8, 01b = 48, 10b = 96 and
- * 11b = 120 bytes (NPCM400 datasheet, UART FIFO Control Register).
+ * FCR[7:6]. With mode 01b: FCR[7:6] = 00b = 16, 01b = 32, 10b = 48 and
+ * 11b = 64 bytes (NPCM400 datasheet, UART FIFO Control Register).
  */
 #define NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_MASK  (BIT(7) | BIT(6))
-#define NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_48    BIT(6)
+#define NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_MODE1 BIT(6)
 
 /*
  * NPCM4XX_DEVALT_OFFSET(n) = 0x10 + n, so n = 0x22 yields
@@ -88,6 +88,7 @@ LOG_MODULE_REGISTER(uart_npcm4xx_host, LOG_LEVEL_ERR);
 #define FCR_FIFO_EN  BIT(0)
 #define FCR_RCVRCLR  BIT(1)
 #define FCR_XMITCLR  BIT(2)
+#define FCR_FIFO_4   0x40
 #define FCR_FIFO_8   0x80
 
 #define LCR_CS5  0x00
@@ -123,13 +124,15 @@ LOG_MODULE_REGISTER(uart_npcm4xx_host, LOG_LEVEL_ERR);
  * - LSR.THRE means the whole TX FIFO is empty, so after seeing it up to
  *   TX_BURST bytes are written without another LSR read;
  * - IIR = RDA means the RX FIFO holds at least the trigger level
- *   (FCR_FIFO_8 with CRF8 FIFO_LEVEL_MODE 01b: 48 of 128 bytes), so that
- *   many bytes are read without LSR. Shorter tails arrive through the
- *   RX timeout interrupt.
+ *   (FCR_FIFO_4 with CRF8 FIFO_LEVEL_MODE 01b: 32 of 128 bytes), so that
+ *   many bytes are read without LSR, and the ISR then returns instead of
+ *   polling LSR for the bytes that arrived meanwhile. Shorter tails
+ *   arrive through the RX timeout interrupt. The trigger leaves 96 bytes
+ *   (about 2 ms at 460800 bps) for the next interrupt to be served.
  * Both are standard 16550 FIFO behaviour.
  */
 #define NPCM4XX_HOST_UART_TX_BURST 16
-#define NPCM4XX_HOST_UART_RX_TRIG  48
+#define NPCM4XX_HOST_UART_RX_TRIG  32
 
 struct uart_npcm4xx_host_config {
 	const struct device *c2h_dev;
@@ -320,7 +323,7 @@ static int uart_npcm4xx_host_configure(const struct device *dev, const struct ua
 	host_uart_reg_write(dev, REG_BRDH, (divisor >> 8) & 0xff);
 	host_uart_reg_write(dev, REG_LCR, lcr);
 	host_uart_reg_write(dev, REG_MCR, MCR_DTR | MCR_RTS | MCR_OUT2);
-	host_uart_reg_write(dev, REG_FCR, FCR_FIFO_8 | FCR_FIFO_EN | FCR_RCVRCLR | FCR_XMITCLR);
+	host_uart_reg_write(dev, REG_FCR, FCR_FIFO_4 | FCR_FIFO_EN | FCR_RCVRCLR | FCR_XMITCLR);
 
 	/* The FIFOs were just cleared */
 	data->tx_room = 0;
@@ -365,6 +368,17 @@ static bool host_uart_rx_avail(const struct device *dev)
 
 	if (data->rx_known) {
 		return true;
+	}
+
+	/*
+	 * In the ISR after an RDA interrupt the trigger-level burst has been
+	 * read. Return instead of chasing the bytes that arrived meanwhile
+	 * with one LSR read per byte: RDA stays asserted while the FIFO is
+	 * still at or above the trigger level, and a shorter tail raises the
+	 * RX timeout interrupt.
+	 */
+	if (data->iir_valid && (data->iir & IIR_ID_MASK) == IIR_ID_RDA) {
+		return false;
 	}
 
 	lsr = host_uart_reg_read(dev, REG_LSR);
@@ -598,10 +612,10 @@ int uart_npcm4xx_host_activate_ldn(const struct device *dev)
 
 	c2h_write_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_ACTIVATE, NPCM4XX_SIOCFG_ACTIVATE_EN);
 
-	/* Enable 128-byte FIFOs (CRF8 bit 0), RX trigger 48 bytes */
+	/* Enable 128-byte FIFOs (CRF8 bit 0), RX trigger 32 bytes */
 	sp_ext = c2h_read_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_SP_EXT);
 	sp_ext &= ~NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_MASK;
-	sp_ext |= NPCM4XX_SIOCFG_SP_EXT_FIFO128_EN | NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_48;
+	sp_ext |= NPCM4XX_SIOCFG_SP_EXT_FIFO128_EN | NPCM4XX_SIOCFG_SP_EXT_FIFO_LEVEL_MODE1;
 	c2h_write_io_cfg_reg(config->c2h_dev, NPCM4XX_SIOCFG_CR_SP_EXT, sp_ext);
 
 	/* Select this UART's base clock: 14.769 MHz */
