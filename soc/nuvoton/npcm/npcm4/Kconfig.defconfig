@@ -17,4 +17,8 @@ config ROM_START_OFFSET
 	default 0x600 if XIP
 	default 0x0   if !XIP
 
+# Placed after bss/noinit, it makes the RAM-loaded image zero noinit on boot
+config LINKER_LAST_SECTION_ID
+	default n if !XIP
+
 endif # SOC_SERIES_NPCM4
