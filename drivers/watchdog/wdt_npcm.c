@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 Nuvoton Technology Corporation.
+ * Copyright (c) 2026 Nuvoton Technology Corporation.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,8 +13,8 @@
  * The watchdog counter is clocked from LFCLK through two prescalers:
  *
  *            +---------------------+    +-----------------+
- *  LFCLK --->| T0 Prescale Counter |-+->| 16-Bit T0 Timer |--------> T0OUT
- * (32kHz)    |    (TWCP 1:2^n)     | |  |     (TWDT0)     |          (callback)
+ *  LFCLK --->| T0 Prescale Counter |-+->| 16-Bit T0 Timer |
+ * (32kHz)    |    (TWCP 1:2^n)     | |  |     (TWDT0)     |
  *            +---------------------+ |  +-----------------+
  *  +---------------------------------+
  *  |
@@ -23,18 +23,27 @@
  *       |   (WDCP 1:2^m)    |    | Counter (WDCNT) |       after n clocks
  *       +-------------------+    +-----------------+
  *
- * The prescalers are selected according to the timeout range. The T0OUT
- * event is delivered through MIWU.
+ * The prescalers are selected according to the timeout range.
  */
 
-#include "soc_miwu.h"
-
+#include <cmsis_core.h>
 #include <zephyr/drivers/watchdog.h>
+#include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/sys_io.h>
 #include <zephyr/sys/util.h>
 
-#include <soc.h>
+#include <soc_dt.h>
+#include <soc_miwu.h>
+
+#include "wdt_npcm_registers.h"
+
+/* Not provided by sys/util.h on the v3.7 branch */
+#ifndef IS_BIT_SET
+#define IS_BIT_SET(value, bit) ((((value) >> (bit)) & (0x1)) != 0)
+#endif
+
 LOG_MODULE_REGISTER(wdt_npcm, CONFIG_WDT_LOG_LEVEL);
 
 /* Watchdog operating frequency is fixed to LFCLK (32.768 kHz) */
@@ -42,7 +51,8 @@ LOG_MODULE_REGISTER(wdt_npcm, CONFIG_WDT_LOG_LEVEL);
 
 /*
  * Maximum watchdog window time. The watchdog counter is 8 bits, so the
- * maximum timeout is 255 * (1024 * 32768) / 32768 = 261120 sec.
+ * hardware limit is 255 * (1024 * 32768) / 32768 = 261120 sec. Use a
+ * round value below it.
  */
 #define NPCM_WDT_MAX_WND_TIME_MS 250000000UL
 
@@ -74,13 +84,6 @@ LOG_MODULE_REGISTER(wdt_npcm, CONFIG_WDT_LOG_LEVEL);
 #define NPCM_WDSDM_STOP2 0x61
 #define NPCM_WDSDM_STOP3 0x63
 
-/*
- * NPCM5 TWCFG bit 6 (reserved, reset value 1) selects the watchdog warm
- * reset mode. It must be kept 1, otherwise the watchdog does not reset
- * the SoC.
- */
-#define NPCM5_TWCFG_WDT_WARM_RST BIT(6)
-
 /* T0 timer (TWCP) and watchdog (WDCP) prescalers for a timeout range */
 struct wdt_npcm_prescaler {
 	/* Upper limit (exclusive) of the timeout range in milliseconds */
@@ -104,9 +107,9 @@ static const struct wdt_npcm_prescaler wdt_npcm_prescalers[] = {
 
 struct wdt_npcm_config {
 	struct twd_reg *base;
-	uintptr_t base_scfg;
-	/* T0OUT wake-up input */
-	const struct npcm_wui t0out;
+	mm_reg_t scfg_base;
+	/* MIWU wake-up input of the T0OUT event */
+	struct npcm_wui t0out;
 };
 
 struct wdt_npcm_data {
@@ -114,13 +117,33 @@ struct wdt_npcm_data {
 	wdt_callback_t cb;
 	/* Timestamp of the last watchdog touch */
 	int64_t last_watchdog_touch;
+	/* Indicate whether this driver has started or touched the watchdog */
+	bool touched;
 	/* Watchdog timeout in milliseconds */
 	uint32_t timeout;
 	/* Indicate whether a watchdog timeout is installed */
 	bool timeout_installed;
+#ifdef CONFIG_NPCM_MIWU
 	/* MIWU callback of the T0OUT event */
-	struct miwu_callback miwu_cb;
+	struct miwu_callback t0out_cb;
+#endif
 };
+
+/*
+ * T0OUT is wired to the MIWU and to the NVIC. With the MIWU driver, the MIWU
+ * owns the NVIC interrupt and reports T0OUT through a callback; without it,
+ * this driver takes the NVIC interrupt directly.
+ */
+static void wdt_npcm_t0out_irq_disable(const struct device *dev)
+{
+	const struct wdt_npcm_config *config = dev->config;
+
+	if (IS_ENABLED(CONFIG_NPCM_MIWU)) {
+		npcm_miwu_irq_disable(&config->t0out);
+	} else {
+		irq_disable(DT_INST_IRQN(0));
+	}
+}
 
 static int wdt_npcm_t0_reload(const struct device *dev)
 {
@@ -129,12 +152,12 @@ static int wdt_npcm_t0_reload(const struct device *dev)
 	k_timepoint_t end;
 
 	/* Reload and restart T0 timer */
-	inst->T0CSR = inst->T0CSR | BIT(NPCM_T0CSR_WDRST_STS) | BIT(NPCM_T0CSR_RST);
+	inst->t0csr = inst->t0csr | BIT(NPCM_T0CSR_WDRST_STS) | BIT(NPCM_T0CSR_RST);
 
-	end = sys_timepoint_calc(K_MSEC(NPCM_T0CSR_RST_TIMEOUT_MS(inst->TWCP)));
-	while (NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_RST)) {
+	end = sys_timepoint_calc(K_MSEC(NPCM_T0CSR_RST_TIMEOUT_MS(inst->twcp)));
+	while (IS_BIT_SET(inst->t0csr, NPCM_T0CSR_RST)) {
 		if (sys_timepoint_expired(end)) {
-			if (NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_RST)) {
+			if (IS_BIT_SET(inst->t0csr, NPCM_T0CSR_RST)) {
 				LOG_ERR("Timeout: reload T0 timer");
 				return -ETIMEDOUT;
 			}
@@ -149,13 +172,19 @@ static int wdt_npcm_wait_stopped(const struct device *dev)
 	const struct wdt_npcm_config *config = dev->config;
 	struct twd_reg *const inst = config->base;
 	k_timepoint_t end;
-	/* Uptime does not advance at PRE_KERNEL_1, so also cap the iterations */
+	/*
+	 * Uptime does not advance at PRE_KERNEL_1, so also cap the iterations.
+	 * With the core at 96 MHz and about 10 cycles per iteration (register
+	 * read), 100000 iterations take about 10 ms, well above
+	 * NPCM_WDT_STOP_TIMEOUT_MS.
+	 */
 	int spins = 100000;
 
 	end = sys_timepoint_calc(K_MSEC(NPCM_WDT_STOP_TIMEOUT_MS));
-	while (NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_WD_RUN)) {
-		if (--spins <= 0 || sys_timepoint_expired(end)) {
-			if (NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_WD_RUN)) {
+	while (IS_BIT_SET(inst->t0csr, NPCM_T0CSR_WD_RUN)) {
+		spins--;
+		if (spins <= 0 || sys_timepoint_expired(end)) {
+			if (IS_BIT_SET(inst->t0csr, NPCM_T0CSR_WD_RUN)) {
 				LOG_ERR("Timeout: stop watchdog timer");
 				return -ETIMEDOUT;
 			}
@@ -172,16 +201,17 @@ static int wdt_npcm_wait_stopped(const struct device *dev)
 static void wdt_npcm_dbg_freeze_enable(const struct device *dev, bool enable)
 {
 	const struct wdt_npcm_config *config = dev->config;
-	uint8_t val = NPCM_DBGFRZEN3(config->base_scfg);
+	mm_reg_t reg = config->scfg_base + NPCM_SCFG_DBGFRZEN3_OFFSET;
+	uint8_t val = sys_read8(reg);
 
 	WRITE_BIT(val, NPCM_DBGFRZEN3_GLBL_FRZ_DIS, !enable);
-	NPCM_DBGFRZEN3(config->base_scfg) = val;
+	sys_write8(val, reg);
 }
 
 /*
  * T0 keeps running after a timeout was reported, so a T0OUT event may be
  * pending: clear the terminal count status (cleared on read) and the
- * pending wake-up event before enabling it, so that only a new timeout is
+ * pending interrupt before enabling it, so that only a new timeout is
  * reported.
  */
 static void wdt_npcm_t0out_irq_arm(const struct device *dev)
@@ -189,9 +219,14 @@ static void wdt_npcm_t0out_irq_arm(const struct device *dev)
 	const struct wdt_npcm_config *config = dev->config;
 	struct twd_reg *const inst = config->base;
 
-	(void)inst->T0CSR;
-	(void)npcm_miwu_irq_get_and_clear_pending(&config->t0out);
-	npcm_miwu_irq_enable(&config->t0out);
+	(void)inst->t0csr;
+	if (IS_ENABLED(CONFIG_NPCM_MIWU)) {
+		(void)npcm_miwu_irq_get_and_clear_pending(&config->t0out);
+		npcm_miwu_irq_enable(&config->t0out);
+	} else {
+		NVIC_ClearPendingIRQ(DT_INST_IRQN(0));
+		irq_enable(DT_INST_IRQN(0));
+	}
 }
 
 static int wdt_npcm_install_timeout(const struct device *dev, const struct wdt_timeout_cfg *cfg)
@@ -200,7 +235,7 @@ static int wdt_npcm_install_timeout(const struct device *dev, const struct wdt_t
 	struct wdt_npcm_data *const data = dev->data;
 	struct twd_reg *const inst = config->base;
 
-	if (NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_WD_RUN)) {
+	if (IS_BIT_SET(inst->t0csr, NPCM_T0CSR_WD_RUN)) {
 		return -EBUSY;
 	}
 
@@ -248,7 +283,7 @@ static int wdt_npcm_setup(const struct device *dev, uint8_t options)
 		return -EINVAL;
 	}
 
-	if (NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_WD_RUN)) {
+	if (IS_BIT_SET(inst->t0csr, NPCM_T0CSR_WD_RUN)) {
 		LOG_ERR("WDT timer is busy");
 		return -EBUSY;
 	}
@@ -265,8 +300,8 @@ static int wdt_npcm_setup(const struct device *dev, uint8_t options)
 		prescaler++;
 	}
 
-	inst->TWCP = prescaler->twcp;
-	inst->WDCP = prescaler->wdcp;
+	inst->twcp = prescaler->twcp;
+	inst->wdcp = prescaler->wdcp;
 
 	/*
 	 * T0 timer preset value: the T0OUT event (callback) occurs every
@@ -274,7 +309,7 @@ static int wdt_npcm_setup(const struct device *dev, uint8_t options)
 	 */
 	ticks = DIV_ROUND_UP((uint64_t)data->timeout * NPCM_WDT_CLK,
 			     BIT(prescaler->twcp) * 1000ULL);
-	inst->TWDT0 = CLAMP(ticks - 1, 1, UINT16_MAX);
+	inst->twdt0 = CLAMP(ticks - 1, 1, UINT16_MAX);
 
 	/*
 	 * Watchdog count value: timeout in watchdog clocks. With a callback,
@@ -287,24 +322,26 @@ static int wdt_npcm_setup(const struct device *dev, uint8_t options)
 	}
 	ticks = DIV_ROUND_UP(timeout_ms * NPCM_WDT_CLK,
 			     BIT64(prescaler->twcp + prescaler->wdcp) * 1000ULL);
-	inst->WDCNT = CLAMP(ticks, 1, UINT8_MAX);
+	inst->wdcnt = CLAMP(ticks, 1, UINT8_MAX);
 
-	LOG_DBG("WDT setup: TWCP %d, WDCP %d, TWDT0 %d, WDCNT %d", inst->TWCP, inst->WDCP,
-		inst->TWDT0, inst->WDCNT);
+	/* Writing WDCNT starts the watchdog */
+	data->last_watchdog_touch = k_uptime_get();
+	data->touched = true;
+
+	LOG_DBG("WDT setup: TWCP %d, WDCP %d, TWDT0 %d, WDCNT %d", inst->twcp, inst->wdcp,
+		inst->twdt0, inst->wdcnt);
 
 	ret = wdt_npcm_t0_reload(dev);
 	if (ret != 0) {
 		return ret;
 	}
 
-	data->last_watchdog_touch = k_uptime_get();
-
 	if (data->cb != NULL) {
 		wdt_npcm_t0out_irq_arm(dev);
 	}
 
 	/* Enable the T0OUT event */
-	inst->T0CSR = inst->T0CSR | BIT(NPCM_T0CSR_T0EN);
+	inst->t0csr = inst->t0csr | BIT(NPCM_T0CSR_T0EN);
 
 	return 0;
 }
@@ -316,31 +353,32 @@ static int wdt_npcm_disable(const struct device *dev)
 	struct twd_reg *const inst = config->base;
 
 	data->timeout_installed = false;
-	npcm_miwu_irq_disable(&config->t0out);
+	wdt_npcm_t0out_irq_disable(dev);
 
 	/* Stop the T0OUT event */
-	inst->T0CSR = inst->T0CSR & ~BIT(NPCM_T0CSR_T0EN);
+	inst->t0csr = inst->t0csr & ~BIT(NPCM_T0CSR_T0EN);
 
-	if (!NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_WD_RUN)) {
+	if (!IS_BIT_SET(inst->t0csr, NPCM_T0CSR_WD_RUN)) {
 		return -EFAULT;
 	}
 
 	/*
 	 * Wait after the last touch before stopping the watchdog. Skip the
-	 * wait if it was not touched by this driver: at PRE_KERNEL_1
-	 * (CONFIG_WDT_DISABLE_AT_BOOT) the system clock is not running yet,
-	 * and the time spent in boot ROM already exceeds it.
+	 * wait if the watchdog was started by an earlier boot stage and this
+	 * driver has not set it up or fed it since: this is the case at
+	 * PRE_KERNEL_1 (CONFIG_WDT_DISABLE_AT_BOOT), where the system clock is
+	 * not running yet and the time spent in boot ROM already exceeds it.
 	 */
-	if (data->last_watchdog_touch != 0) {
+	if (data->touched) {
 		while (k_uptime_get() - data->last_watchdog_touch < NPCM_WDT_MIN_WND_TIME_MS) {
 			continue;
 		}
 	}
 
 	/* Stop and unlock the watchdog with the WDSDM stop sequence */
-	inst->WDSDM = NPCM_WDSDM_STOP1;
-	inst->WDSDM = NPCM_WDSDM_STOP2;
-	inst->WDSDM = NPCM_WDSDM_STOP3;
+	inst->wdsdm = NPCM_WDSDM_STOP1;
+	inst->wdsdm = NPCM_WDSDM_STOP2;
+	inst->wdsdm = NPCM_WDSDM_STOP3;
 
 	return wdt_npcm_wait_stopped(dev);
 }
@@ -352,44 +390,61 @@ static int wdt_npcm_feed(const struct device *dev, int channel_id)
 	struct twd_reg *const inst = config->base;
 	int ret;
 
-	if (channel_id != 0 || !NPCM_IS_BIT_SET(inst->T0CSR, NPCM_T0CSR_WD_RUN)) {
+	if (channel_id != 0 || !IS_BIT_SET(inst->t0csr, NPCM_T0CSR_WD_RUN)) {
 		return -EINVAL;
 	}
 
-	inst->WDSDM = NPCM_WDSDM_FEED;
+	inst->wdsdm = NPCM_WDSDM_FEED;
 	data->last_watchdog_touch = k_uptime_get();
+	data->touched = true;
 
-	ret = wdt_npcm_t0_reload(dev);
-
-	/* Re-arm the timeout event after it was reported */
-	if (data->cb != NULL) {
-		wdt_npcm_t0out_irq_arm(dev);
+	/*
+	 * The T0 timer only times the T0OUT event of the callback; the
+	 * watchdog counter is restarted by the WDSDM write above.
+	 */
+	if (data->cb == NULL) {
+		return 0;
 	}
 
-	return ret;
+	ret = wdt_npcm_t0_reload(dev);
+	if (ret != 0) {
+		return ret;
+	}
+
+	/* Re-arm the timeout event after it was reported */
+	wdt_npcm_t0out_irq_arm(dev);
+
+	return 0;
 }
 
-static void wdt_npcm_t0out_isr(const struct device *dev, struct npcm_wui *wui)
+static void wdt_npcm_t0out_isr(const struct device *dev)
 {
 	const struct wdt_npcm_config *config = dev->config;
 	struct wdt_npcm_data *const data = dev->data;
 	struct twd_reg *const inst = config->base;
 
-	ARG_UNUSED(wui);
-
 	/* Reading T0CSR clears the terminal count (TC) status */
-	(void)inst->T0CSR;
+	(void)inst->t0csr;
 
 	/*
 	 * T0OUT is periodic: report the timeout once, the SoC is reset after
 	 * the remaining watchdog delay cycles.
 	 */
-	npcm_miwu_irq_disable(&config->t0out);
+	wdt_npcm_t0out_irq_disable(dev);
 
 	if (data->cb != NULL) {
 		data->cb(dev, 0);
 	}
 }
+
+#ifdef CONFIG_NPCM_MIWU
+static void wdt_npcm_t0out_miwu_isr(const struct device *dev, struct npcm_wui *wui)
+{
+	ARG_UNUSED(wui);
+
+	wdt_npcm_t0out_isr(dev);
+}
+#endif
 
 static const struct wdt_driver_api wdt_npcm_driver_api = {
 	.setup = wdt_npcm_setup,
@@ -401,37 +456,51 @@ static const struct wdt_driver_api wdt_npcm_driver_api = {
 static int wdt_npcm_init(const struct device *dev)
 {
 	const struct wdt_npcm_config *config = dev->config;
-	struct wdt_npcm_data *const data = dev->data;
 	struct twd_reg *const inst = config->base;
+#ifdef CONFIG_NPCM_MIWU
+	struct wdt_npcm_data *const data = dev->data;
+	int ret;
+#endif
 
 	if (IS_ENABLED(CONFIG_WDT_DISABLE_AT_BOOT)) {
 		wdt_npcm_disable(dev);
 	}
 
 	/*
-	 * Feed the watchdog by writing 5Ch to WDSDM and select T0IN as the
-	 * watchdog prescaler clock. Registers are left unlocked.
+	 * Enable the watchdog service data match (so that writing 5Ch to
+	 * WDSDM feeds the watchdog) and select T0IN as the watchdog
+	 * prescaler clock. Registers are left unlocked.
 	 */
-	inst->TWCFG = BIT(NPCM_TWCFG_WDSDME) | BIT(NPCM_TWCFG_WDCT0I) |
+	inst->twcfg = BIT(NPCM_TWCFG_WDSDME) | BIT(NPCM_TWCFG_WDCT0I) |
 		      (IS_ENABLED(CONFIG_SOC_SERIES_NPCM5) ? NPCM5_TWCFG_WDT_WARM_RST : 0);
 
 	/* Disable early touch functionality */
-	inst->T0CSR = inst->T0CSR | BIT(NPCM_T0CSR_WDRST_STS) | BIT(NPCM_T0CSR_TESDIS);
+	inst->t0csr = inst->t0csr | BIT(NPCM_T0CSR_WDRST_STS) | BIT(NPCM_T0CSR_TESDIS);
 
-	/*
-	 * Register the T0OUT event (rising edge) callback. Its interrupt is
-	 * enabled only when a timeout callback is installed.
-	 */
-	npcm_miwu_init_dev_callback(&data->miwu_cb, &config->t0out, wdt_npcm_t0out_isr, dev);
-	npcm_miwu_manage_callback(&data->miwu_cb, true);
-	npcm_miwu_interrupt_configure(&config->t0out, NPCM_MIWU_MODE_EDGE, NPCM_MIWU_TRIG_HIGH);
+#ifdef CONFIG_NPCM_MIWU
+	/* T0OUT is a rising edge on its MIWU wake-up input */
+	ret = npcm_miwu_interrupt_configure(&config->t0out, NPCM_MIWU_MODE_EDGE,
+					    NPCM_MIWU_TRIG_HIGH);
+	if (ret != 0) {
+		return ret;
+	}
+
+	npcm_miwu_init_dev_callback(&data->t0out_cb, &config->t0out, wdt_npcm_t0out_miwu_isr, dev);
+	ret = npcm_miwu_manage_callback(&data->t0out_cb, true);
+	if (ret != 0) {
+		return ret;
+	}
+#else
+	IRQ_CONNECT(DT_INST_IRQN(0), DT_INST_IRQ(0, priority), wdt_npcm_t0out_isr,
+		    DEVICE_DT_INST_GET(0), 0);
+#endif
 
 	return 0;
 }
 
 static const struct wdt_npcm_config wdt_npcm_cfg_0 = {
 	.base = (struct twd_reg *)DT_INST_REG_ADDR(0),
-	.base_scfg = DT_REG_ADDR_BY_NAME(DT_NODELABEL(pinctrl), scfg),
+	.scfg_base = DT_REG_ADDR(DT_INST_PHANDLE(0, nuvoton_scfg)),
 	.t0out = NPCM_DT_WUI_ITEM_BY_NAME(0, t0_out),
 };
 

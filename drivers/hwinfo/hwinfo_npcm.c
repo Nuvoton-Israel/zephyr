@@ -11,6 +11,8 @@
 #include <zephyr/drivers/misc/c2h_npcm/c2h_npcm.h>
 #include <string.h>
 
+#include "../watchdog/wdt_npcm_registers.h"
+
 /* Device ID */
 #define NPCM_C2H_DEV_NODE   DT_NODELABEL(c2h)
 #define NPCM_SIO_CFG_SCHIDH 0x20

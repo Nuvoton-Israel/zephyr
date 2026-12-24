@@ -332,7 +332,9 @@
 		twd: watchdog@400d8000 {
 			compatible = "nuvoton,npcm-watchdog";
 			reg = <0x400d8000 0x100>;
+			interrupts = <12 3>;
 			t0-out = <&wui_t0out>;
+			nuvoton,scfg = <&pinctrl>;
 		};
 
 		espi0: espi@4000a000 {

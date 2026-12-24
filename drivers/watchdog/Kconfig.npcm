@@ -1,6 +1,4 @@
-# NPCM WDT driver configuration options
-
-# Copyright (c) 2024 Nuvoton Technology Corporation.
+# Copyright (c) 2026 Nuvoton Technology Corporation.
 # SPDX-License-Identifier: Apache-2.0
 
 config WDT_NPCM
@@ -16,7 +14,7 @@ config WDT_NPCM_WARNING_LEADING_TIME_MS
 	int "Milliseconds before generating watchdog reset"
 	depends on WDT_NPCM
 	default 500
-	range 0 3750
+	range 1 3750
 	help
 	  When a timeout callback is installed, this option defines the window
 	  between the watchdog event (callback) and the SoC reset. The window

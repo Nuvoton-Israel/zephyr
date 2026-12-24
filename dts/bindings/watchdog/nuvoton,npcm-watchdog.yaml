@@ -1,19 +1,32 @@
-# Copyright (c) 2024 Nuvoton Technology Corporation.
+# Copyright (c) 2026 Nuvoton Technology Corporation.
 # SPDX-License-Identifier: Apache-2.0
 
-description: Nuvoton, NPCM-TWD node
+description: Nuvoton NPCM Timer and Watchdog (TWD)
 
 compatible: "nuvoton,npcm-watchdog"
 
-include: [base.yaml]
+include: base.yaml
 
 properties:
   reg:
     required: true
+
+  interrupts:
+    required: true
+    description: |
+      NVIC interrupt of the T0OUT event. Used only when the MIWU driver is
+      disabled; otherwise the MIWU owns this interrupt.
+
   t0-out:
     type: phandle
     required: true
     description: |
-        Mapping table between Wake-Up Input (WUI) and t0-out timer expired signal.
-        For example, the WUI mapping on NPCM4 t0-out timer would be
-           t0-out = <&wui_t0out>;
+      MIWU wake-up input of the T0OUT event. Used when the MIWU driver is
+      enabled.
+
+  nuvoton,scfg:
+    type: phandle
+    required: true
+    description: |
+      System configuration (SCFG) node, used to control the debug freeze
+      of the watchdog counter.
