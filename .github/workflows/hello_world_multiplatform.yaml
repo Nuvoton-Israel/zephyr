@@ -66,6 +66,9 @@ jobs:
       - name: Build firmware
         working-directory: zephyr
         shell: bash
+        env:
+          # Unset, FindZephyr-sdk.cmake evaluates an empty unquoted variable and errors out
+          ZEPHYR_TOOLCHAIN_VARIANT: zephyr
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
             EXTRA_TWISTER_FLAGS="-P native_sim --build-only"
