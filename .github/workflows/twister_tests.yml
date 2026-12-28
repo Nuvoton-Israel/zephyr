@@ -47,11 +47,12 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
         cache: pip
-        cache-dependency-path: scripts/requirements-actions.txt
+        cache-dependency-path: scripts/requirements-base.txt
 
     - name: Install Python packages
       run: |
-        pip install -r scripts/requirements-actions.txt --require-hashes
+        pip3 install -r scripts/requirements-base.txt -r scripts/requirements-build-test.txt -r scripts/requirements-run-test.txt
+        pip3 install setuptools
 
     - name: Run pytest for twisterlib
       env:
