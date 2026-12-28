@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   twister-build-prep:
-    if: github.repository_owner == 'nuvoton-CS00'
+    if: github.repository_owner == 'Nuvoton-Israel'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/zephyrproject-rtos/ci:v0.26.18
@@ -120,7 +120,7 @@ jobs:
           elif [ "${{github.event_name}}" = "push" ]; then
             subset="[$(seq -s',' 1 ${PUSH_MATRIX_SIZE})]"
             size=${MATRIX_SIZE}
-          elif [ "${{github.event_name}}" = "schedule" -a "${{github.repository}}" = "nuvoton-cs00/zephyr" ]; then
+          elif [ "${{github.event_name}}" = "schedule" -a "${{github.repository}}" = "Nuvoton-Israel/zephyr" ]; then
             subset="[$(seq -s',' 1 ${DAILY_MATRIX_SIZE})]"
             size=${DAILY_MATRIX_SIZE}
           else

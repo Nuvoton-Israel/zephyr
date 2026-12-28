@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   bsim-test:
-    if: github.repository_owner == 'nuvoton-CS00'
+    if: github.repository_owner == 'Nuvoton-Israel'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/zephyrproject-rtos/ci:v0.26.18

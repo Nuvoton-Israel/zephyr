@@ -23,7 +23,7 @@ jobs:
       matrix:
         python-version: ['3.11']
         os: [ubuntu-latest]
-    if: github.repository == 'nuvoton-CS00/zephyr'
+    if: github.repository == 'Nuvoton-Israel/zephyr'
 
     steps:
       - name: Check out source code
