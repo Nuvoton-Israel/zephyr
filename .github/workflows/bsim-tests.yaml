@@ -31,7 +31,7 @@ concurrency:
 jobs:
   bsim-test:
     if: github.repository_owner == 'nuvoton-CS00'
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/zephyrproject-rtos/ci:v0.26.18
       options: '--entrypoint /bin/bash'

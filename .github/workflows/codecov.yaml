@@ -26,7 +26,7 @@ concurrency:
 jobs:
   build-prep:
     if: github.repository_owner == 'nuvoton-CS00'
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/nuvoton-cs00/ci-repo-cache:v0.26.18.20241022
       credentials:
@@ -136,7 +136,7 @@ jobs:
           echo "fullrun=${TWISTER_FULL}" >> $GITHUB_OUTPUT
 
   codecov:
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     needs: build-prep
     if: needs.build-prep.outputs.size != 0
     container:
@@ -264,7 +264,7 @@ jobs:
   codecov-results:
     name: "Publish Coverage Results"
     needs: codecov
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     # the codecov job might be skipped, we don't need to run this job then
     if: success() || failure()
 

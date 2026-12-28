@@ -17,7 +17,7 @@ concurrency:
 jobs:
   cleanup:
     name: Cleanup
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
 
     steps:
     - name: Delete stale queued workflow runs

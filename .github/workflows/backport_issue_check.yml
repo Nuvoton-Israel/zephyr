@@ -22,7 +22,7 @@ jobs:
     strategy:
       matrix:
         python-version: ['3.11']
-        os: [ubuntu-latest-l]
+        os: [ubuntu-latest]
     if: github.repository == 'nuvoton-CS00/zephyr'
 
     steps:
