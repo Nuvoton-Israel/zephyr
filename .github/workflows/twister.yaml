@@ -23,8 +23,8 @@ concurrency:
 
 jobs:
   twister-build-prep:
-    if: github.repository_owner == 'nuvoton-CS00'
-    runs-on: ubuntu-latest-l
+    if: github.repository_owner == 'Nuvoton-Israel'
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/zephyrproject-rtos/ci:v0.26.18
       options: '--entrypoint /bin/bash'
@@ -120,7 +120,7 @@ jobs:
           elif [ "${{github.event_name}}" = "push" ]; then
             subset="[$(seq -s',' 1 ${PUSH_MATRIX_SIZE})]"
             size=${MATRIX_SIZE}
-          elif [ "${{github.event_name}}" = "schedule" -a "${{github.repository}}" = "nuvoton-cs00/zephyr" ]; then
+          elif [ "${{github.event_name}}" = "schedule" -a "${{github.repository}}" = "Nuvoton-Israel/zephyr" ]; then
             subset="[$(seq -s',' 1 ${DAILY_MATRIX_SIZE})]"
             size=${DAILY_MATRIX_SIZE}
           else
@@ -131,7 +131,7 @@ jobs:
           echo "fullrun=${TWISTER_FULL}" >> $GITHUB_OUTPUT
 
   twister-build:
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     needs: twister-build-prep
     if: needs.twister-build-prep.outputs.size != 0
     container:
@@ -316,7 +316,7 @@ jobs:
   twister-test-results:
     name: "Publish Unit Tests Results"
     needs: twister-build
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     # the build-and-test job might be skipped, we don't need to run this job then
     if: success() || failure()
 

@@ -6,8 +6,8 @@ on:
 jobs:
   stale:
     name: Find Stale issues and PRs
-    runs-on: ubuntu-latest-l
-    if: github.repository == 'nuvoton-CS00/zephyr'
+    runs-on: ubuntu-latest
+    if: github.repository == 'Nuvoton-Israel/zephyr'
     steps:
     - uses: actions/stale@v8
       with:

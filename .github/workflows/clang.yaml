@@ -8,8 +8,8 @@ concurrency:
 
 jobs:
   clang-build:
-    if: github.repository_owner == 'nuvoton-CS00'
-    runs-on: ubuntu-latest-l
+    if: github.repository_owner == 'Nuvoton-Israel'
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/zephyrproject-rtos/ci:v0.26.18
       options: '--entrypoint /bin/bash'
@@ -138,7 +138,7 @@ jobs:
   clang-build-results:
     name: "Publish Unit Tests Results"
     needs: clang-build
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     if: (success() || failure() ) && needs.clang-build.outputs.report_needed != 0
     steps:
       - name: Download Artifacts

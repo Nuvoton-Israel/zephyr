@@ -25,9 +25,9 @@ env:
 jobs:
   doc-file-check:
     name: Check for doc changes
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     if: >
-      github.repository_owner == 'nuvoton-CS00'
+      github.repository_owner == 'Nuvoton-Israel'
     outputs:
       file_check: ${{ steps.check-doc-files.outputs.any_changed }}
     steps:
@@ -60,9 +60,9 @@ jobs:
     name: "Documentation Build (HTML)"
     needs: [doc-file-check]
     if: >
-      github.repository_owner == 'nuvoton-CS00' &&
+      github.repository_owner == 'Nuvoton-Israel' &&
         ( needs.doc-file-check.outputs.file_check == 'true' || github.event_name != 'pull_request' )
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency:
       group: doc-build-html-${{ github.ref }}
@@ -196,8 +196,8 @@ jobs:
     needs: [doc-file-check]
     if: |
       github.event_name != 'pull_request' &&
-      github.repository_owner == 'nuvoton-CS00'
-    runs-on: ubuntu-latest-l
+      github.repository_owner == 'Nuvoton-Israel'
+    runs-on: ubuntu-latest
     container: texlive/texlive:latest
     timeout-minutes: 120
     concurrency:
