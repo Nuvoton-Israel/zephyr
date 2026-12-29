@@ -14,12 +14,31 @@
 #include <zephyr/drivers/clock_control.h>
 #include <zephyr/kernel.h>
 #include <zephyr/pm/device.h>
-#include <zephyr/sys/minmax.h>
 #include <zephyr/sys/util.h>
 #include <soc.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(uart_npcm, CONFIG_UART_LOG_LEVEL);
+
+/* Helpers that Zephyr 3.7 does not provide yet */
+#ifndef DEVICE_API
+#define DEVICE_API(_class, _name) const struct _class##_driver_api _name
+#endif
+#ifndef DEVICE_DT_INST_ASSUME_ANY
+#define DEVICE_DT_INST_ASSUME_ANY(dev) ARG_UNUSED(dev)
+#endif
+#ifndef IS_BIT_SET
+#define IS_BIT_SET(val, bit) (((val) & BIT(bit)) != 0U)
+#endif
+#ifndef LOG_ERR_DEVICE_NOT_READY
+#define LOG_ERR_DEVICE_NOT_READY(dev) LOG_ERR("Device %s is not ready", (dev)->name)
+#endif
+#ifndef clamp
+#define clamp(val, low, high) CLAMP(val, low, high)
+#endif
+#ifndef min
+#define min(a, b) MIN(a, b)
+#endif
 
 /*
  * Universal Asynchronous Receiver-Transmitter (UART) device registers
@@ -426,9 +445,11 @@ static int uart_npcm_irq_is_pending(const struct device *dev)
 	       (uart_npcm_irq_err_pending(dev) && uart_npcm_irq_err_is_enabled(dev));
 }
 
-static void uart_npcm_irq_update(const struct device *dev)
+static int uart_npcm_irq_update(const struct device *dev)
 {
 	ARG_UNUSED(dev);
+
+	return 1;
 }
 
 static void uart_npcm_irq_callback_set(const struct device *dev, uart_irq_callback_user_data_t cb,
@@ -1160,7 +1181,7 @@ static int uart_npcm_pm_action(const struct device *dev, enum pm_device_action a
 #define NPCM_UART_CONFIG_INIT(inst)                                                                \
 	static const struct uart_npcm_config uart_npcm_cfg_##inst = {                              \
 		.base = (struct uart_reg *)DT_INST_REG_ADDR(inst),                                 \
-		.clk_cfg = DT_INST_PHA(inst, clocks, clk_id),                                      \
+		.clk_cfg = DT_INST_PHA(inst, clocks, clk_cfg),                                      \
 		.pcfg = PINCTRL_DT_INST_DEV_CONFIG_GET(inst),                                      \
 		NPCM_UART_IRQ_CONFIG_FUNC_INIT(inst)}
 
