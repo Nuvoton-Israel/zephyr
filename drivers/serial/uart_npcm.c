@@ -181,6 +181,8 @@ struct uart_npcm_config {
 	uint32_t clk_cfg;
 	/* pinmux configuration */
 	const struct pinctrl_dev_config *pcfg;
+	/* Route the UART through the eSPI UART external loopback path */
+	bool ext_loopback;
 	uart_irq_config_func_t irq_config_func;
 };
 
@@ -965,6 +967,10 @@ static int uart_npcm_init(const struct device *dev)
 		config->irq_config_func(dev);
 	}
 
+	if (config->ext_loopback) {
+		NPCM_REG_SET_BITS(&config->base->UFCTRL, BIT(NPCM_UFCTRL_EXTLOOPBACK));
+	}
+
 	/* Configure pin-mux for uart device */
 	ret = pinctrl_apply_state(config->pcfg, PINCTRL_STATE_DEFAULT);
 	if (ret < 0) {
@@ -1105,6 +1111,10 @@ static inline int uart_npcm_set_power_state(const struct device *dev, uint32_t n
 			return ret;
 		}
 
+		if (config->ext_loopback) {
+			NPCM_REG_SET_BITS(&config->base->UFCTRL, BIT(NPCM_UFCTRL_EXTLOOPBACK));
+		}
+
 		if (IS_ENABLED(CONFIG_UART_INTERRUPT_DRIVEN)) {
 			struct uart_reg *const inst = config->base;
 			uint8_t ufctrl = NPCM_REG_READ(&inst->UFCTRL);
@@ -1183,6 +1193,7 @@ static int uart_npcm_pm_action(const struct device *dev, enum pm_device_action a
 		.base = (struct uart_reg *)DT_INST_REG_ADDR(inst),                                 \
 		.clk_cfg = DT_INST_PHA(inst, clocks, clk_cfg),                                      \
 		.pcfg = PINCTRL_DT_INST_DEV_CONFIG_GET(inst),                                      \
+		.ext_loopback = DT_INST_PROP(inst, ext_loopback),                                  \
 		NPCM_UART_IRQ_CONFIG_FUNC_INIT(inst)}
 
 #define NPCM_UART_DATA_INIT(inst)                                                                  \
