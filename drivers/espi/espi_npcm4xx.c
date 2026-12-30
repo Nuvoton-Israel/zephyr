@@ -34,6 +34,7 @@ struct espi_npcm4xx_data {
 	uint8_t plt_rst_asserted;
 	uint8_t espi_rst_asserted;
 	uint8_t sx_state;
+	bool lpc_mode;
 #if defined(CONFIG_ESPI_OOB_CHANNEL)
 	struct k_sem oob_rx_lock;
 #endif
@@ -162,6 +163,7 @@ static int espi_npcm4xx_receive_vwire(const struct device *dev,
 static int espi_npcm4xx_send_vwire(const struct device *dev,
 			enum espi_vwire_signal signal, uint8_t level);
 static void espi_vw_send_bootload_done(const struct device *dev);
+static void espi_handle_plt_rst_level(const struct device *dev, uint8_t wire);
 
 #if defined(CONFIG_ESPI_FLASH_CHANNEL)
 int espi_npcm4xx_flash_get_rx(const struct device *dev, struct espi_npcm4xx_ioc *ioc, bool blocking)
@@ -470,6 +472,18 @@ static void espi_bus_oob_rx_isr(const struct device *dev)
 }
 #endif
 
+#if DT_INST_PROP(0, pltrst_pin_mode)
+static void espi_bus_pltrst_assert_isr(const struct device *dev)
+{
+	espi_handle_plt_rst_level(dev, 0);
+}
+
+static void espi_bus_pltrst_deassert_isr(const struct device *dev)
+{
+	espi_handle_plt_rst_level(dev, 1);
+}
+#endif
+
 const struct espi_bus_isr espi_bus_isr_tbl[] = {
 	NPCM4XX_ESPI_BUS_INT_ITEM(BERR, espi_bus_err_isr),
 	NPCM4XX_ESPI_BUS_INT_ITEM(IBRST, espi_bus_inband_rst_isr),
@@ -482,6 +496,10 @@ const struct espi_bus_isr espi_bus_isr_tbl[] = {
 #endif
 #if defined(CONFIG_ESPI_OOB_CHANNEL)
 	NPCM4XX_ESPI_BUS_INT_ITEM(OOBRX, espi_bus_oob_rx_isr),
+#endif
+#if DT_INST_PROP(0, pltrst_pin_mode)
+	NPCM4XX_ESPI_BUS_INT_ITEM(PLTRST, espi_bus_pltrst_assert_isr),
+	NPCM4XX_ESPI_BUS_INT_ITEM(PLTRST_DEASSERT, espi_bus_pltrst_deassert_isr),
 #endif
 };
 
@@ -595,20 +613,25 @@ static void espi_vw_notify_host_warning(const struct device *dev,
 	}
 }
 
-static void espi_vw_notify_plt_rst(const struct device *dev)
+/*
+ * Common handler for a (logical) PLTRST level observation, regardless of
+ * whether that level was learned from the eSPI VW engine (VWEVMS1, the
+ * default/normal path when a real eSPI master is present) or from the raw
+ * PLTRST function pin (used instead when DEV_CTL2.PLTRST_VW_SEL = 0)
+ */
+static void espi_handle_plt_rst_level(const struct device *dev, uint8_t wire)
 {
 	struct espi_npcm4xx_data *const data = DRV_DATA(dev);
 	struct espi_reg *const inst = HAL_INSTANCE(dev);
 	//struct espi_event evt = { ESPI_BUS_EVENT_VWIRE_RECEIVED,
 	//	ESPI_VWIRE_SIGNAL_PLTRST, 0
 	//};
-	uint8_t wire = 0;
 
-	espi_npcm4xx_receive_vwire(dev, ESPI_VWIRE_SIGNAL_PLTRST, &wire);
-	LOG_DBG("VW_PLT_RST is %d!", wire);
 	if (wire) {
 		/* Set Peripheral Channel ready when PLTRST is de-asserted */
-		inst->ESPICFG |= BIT(NPCM4XX_ESPICFG_PCHANEN);
+		if (!data->lpc_mode) {
+			inst->ESPICFG |= BIT(NPCM4XX_ESPICFG_PCHANEN);
+		}
 		/* Configure all host sub-modules in host doamin */
 		npcm4xx_host_init_subs_host_domain();
 	}
@@ -619,6 +642,15 @@ static void espi_vw_notify_plt_rst(const struct device *dev)
 		//evt.evt_data = wire;
 		//espi_send_callbacks(&data->callbacks, dev, evt);
 	}
+}
+
+static void espi_vw_notify_plt_rst(const struct device *dev)
+{
+	uint8_t wire = 0;
+
+	espi_npcm4xx_receive_vwire(dev, ESPI_VWIRE_SIGNAL_PLTRST, &wire);
+	LOG_DBG("VW_PLT_RST is %d!", wire);
+	espi_handle_plt_rst_level(dev, wire);
 }
 
 static void espi_vw_send_bootload_done(const struct device *dev)
@@ -675,6 +707,13 @@ static void espi_vw_espi_rst_isr(const struct device *dev, struct npcm4xx_wui *w
 	struct espi_reg *const inst = HAL_INSTANCE(dev);
 	struct espi_npcm4xx_data *const data = DRV_DATA(dev);
 	struct espi_event evt = { ESPI_BUS_RESET, 0, 0 };
+
+	if (data->lpc_mode) {
+		data->plt_rst_asserted = !npcm4xx_host_pltrst_is_active();
+		LOG_DBG("LPC RESET asserted is %d!", data->plt_rst_asserted);
+		espi_handle_plt_rst_level(dev, data->plt_rst_asserted);
+		return;
+	}
 
 	data->espi_rst_asserted = IS_BIT_SET(inst->ESPISTS,
 						NPCM4XX_ESPISTS_ESPIRST_DEASSERT);
@@ -1128,6 +1167,12 @@ static int espi_npcm4xx_init(const struct device *dev)
 		return ret;
 	}
 
+#if DT_INST_PROP(0, pltrst_pin_mode)
+	struct scfg_reg *const scfg = (struct scfg_reg *)SCFG_BASE_ADDR;
+
+	scfg->DEV_CTL2 &= ~BIT(NPCM4XX_DEV_CTL2_PLTRST_VW_SEL);
+#endif
+
 	/* Enable events which share the same espi bus interrupt */
 	for (i = 0; i < ARRAY_SIZE(espi_bus_isr_tbl); i++) {
 		inst->ESPIIE |= BIT(espi_bus_isr_tbl[i].int_en_bit);
@@ -1173,6 +1218,11 @@ static int espi_npcm4xx_init(const struct device *dev)
 	/* Configure host sub-modules which HW blocks belong to core domain */
 	npcm4xx_host_init_subs_core_domain(dev, &data->callbacks);
 
+	data->lpc_mode = !npcm4xx_host_is_espi_mode();
+	if (data->lpc_mode) {
+		LOG_INF("Host interface is LPC, PLTRST# tracked by MSWCTL1/WUI");
+	}
+
 	/* eSPI Bus interrupt installation */
 	IRQ_CONNECT(DT_INST_IRQN(0),
 		    DT_INST_IRQ(0, priority),
@@ -1183,3 +1233,25 @@ static int espi_npcm4xx_init(const struct device *dev)
 	irq_enable(DT_INST_IRQN(0));
 	return 0;
 }
+
+/*
+ * In LPC mode PLTRST# may already be de-asserted (e.g. tied high) so no WUI
+ * edge will ever arrive. Sample it once after all devices (host UARTs, ...)
+ * are initialized.
+ */
+static int espi_npcm4xx_lpc_pltrst_init(const struct device *unused)
+{
+	const struct device *dev = DEVICE_DT_INST_GET(0);
+	struct espi_npcm4xx_data *const data = DRV_DATA(dev);
+
+	ARG_UNUSED(unused);
+
+	if (data->lpc_mode) {
+		espi_handle_plt_rst_level(dev, !npcm4xx_host_pltrst_is_active());
+	}
+
+	return 0;
+}
+
+SYS_INIT(espi_npcm4xx_lpc_pltrst_init, APPLICATION,
+	 CONFIG_APPLICATION_INIT_PRIORITY);

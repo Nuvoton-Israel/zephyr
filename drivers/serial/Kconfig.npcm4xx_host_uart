@@ -1,0 +1,17 @@
+# Copyright (c) 2025 Nuvoton Technology Corporation.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config UART_NPCM4XX_HOST
+	bool "NUVOTON NPCM4XX legacy host UART driver"
+	select SERIAL_HAS_DRIVER
+	select SERIAL_SUPPORT_INTERRUPT
+	select C2H_NPCM
+	depends on SOC_FAMILY_NPCM4XX
+	help
+	  This option enables the driver for Nuvoton NPCM4XX legacy host UART
+	  logical devices (UART A/B/C/D/E/F), accessed indirectly via the
+	  Core-to-Host (C2H/SIB) interface rather than direct MMIO.
+
+	  A board must set the SIN/SOUT pinctrl of each instance and enable the
+	  matching "nuvoton,npcm4xx-host-uart" node (status = "okay").

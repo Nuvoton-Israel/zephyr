@@ -157,4 +157,26 @@ FUN_DEFINE(DT_NODELABEL(pinctrl_pwm4_default), PWM4)
 FUN_DEFINE(DT_NODELABEL(pinctrl_tach1_default), TA4)
 #endif
 
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(host_uart_a), okay) && CONFIG_UART_NPCM4XX_HOST
+FUN_DEFINE(DT_NODELABEL(pinctrl_sinouta_default), UARTA_SINA, UARTA_SOUTA)
+#endif
+
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(host_uart_b), okay) && CONFIG_UART_NPCM4XX_HOST
 FUN_DEFINE(DT_NODELABEL(pinctrl_sinoutb_default), UARTB_SINB, UARTB_SOUTB)
+#endif
+
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(host_uart_c), okay) && CONFIG_UART_NPCM4XX_HOST
+FUN_DEFINE(DT_NODELABEL(pinctrl_sinoutc_default), UARTC_SINC, UARTC_SOUTC)
+#endif
+
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(host_uart_d), okay) && CONFIG_UART_NPCM4XX_HOST
+FUN_DEFINE(DT_NODELABEL(pinctrl_sinoutd_default), UARTD_SIND, UARTD_SOUTD)
+#endif
+
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(host_uart_e), okay) && CONFIG_UART_NPCM4XX_HOST
+FUN_DEFINE(DT_NODELABEL(pinctrl_sinoute_default), UARTE_SINE, UARTE_SOUTE)
+#endif
+
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(host_uart_f), okay) && CONFIG_UART_NPCM4XX_HOST
+FUN_DEFINE(DT_NODELABEL(pinctrl_sinoutf_default), UARTF_SINF, UARTF_SOUTF)
+#endif

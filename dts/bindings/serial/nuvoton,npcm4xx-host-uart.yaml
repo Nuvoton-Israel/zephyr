@@ -1,0 +1,61 @@
+# Copyright (c) 2025 Nuvoton Technology Corporation.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Nuvoton NPCM4XX Legacy Host UART (e.g. UART A/B/C/D/E/F) exposed to the
+  eSPI/LPC host's I/O space via the Host's SuperIO logical device interface.
+
+  The EC core has no direct memory-mapped access to this UART's registers:
+  every register access must go through the Core-to-Host (C2H, also called
+  SIB - Host Modules Internal Bus) indirect index/data interface implemented
+  by the "nuvoton,npcm4xx-c2h" device referenced by the "c2h" property.
+
+  The host UART's register layout is 8250/NS16550-compatible (RBR/THR @0,
+  IER @1, IIR/FCR @2, LCR @3, MCR @4, LSR @5, MSR @6), but each register
+  access is an indirect, firmware-driven index/data handshake (bounded by a
+  timeout in the C2H driver).
+
+  No pin-control is modeled by this binding yet: this fork's npcm4xx tree
+  does not use the standard Zephyr pinctrl subsystem (see
+  "nuvoton-pinctrl.yaml" / FUN_DEFINE()+SIG_DEFINE() in the SoC layer
+  instead). Physical SIN/SOUT pin muxing for a given host UART instance
+  must be added separately (board fun_def_list.h / SoC sig_def_list.h)
+  before this node is enabled on a board.
+
+compatible: "nuvoton,npcm4xx-host-uart"
+
+include: [uart-controller.yaml]
+
+properties:
+  c2h:
+    type: phandle
+    required: true
+    description: |
+      phandle of the "nuvoton,npcm4xx-c2h" Core-to-Host access controller
+      used to reach this host UART's registers.
+
+  sib-dev:
+    type: int
+    required: true
+    description: |
+      SIB_DEVICE_T value identifying which host UART logical device this
+      node represents (see soc/arm/npcm4xx/common/reg/reg_def.h).
+    enum:
+      - 3 # SIB_DEV_UARTA
+      - 4 # SIB_DEV_UARTB
+      - 17 # SIB_DEV_UARTC
+      - 18 # SIB_DEV_UARTD
+      - 19 # SIB_DEV_UARTE
+      - 20 # SIB_DEV_UARTF
+
+  ldn:
+    type: int
+    description: |
+      SuperIO configuration-space Logical Device Number (LDN, selected via
+      CR07 and enabled via the CR30 Activate register) that must be
+      selected+activated before this host UART logical device will
+      respond. Per the NPCM400F datasheet: UART A = LDN 02h, UART B =
+      LDN 03h, UART C = LDN 06h, UART D = LDN 07h, UART E = LDN 09h,
+      UART F = LDN 0Ch. Leave unset if the LDN
+      is already activated by other firmware (e.g. host BIOS) before the
+      EC runs.

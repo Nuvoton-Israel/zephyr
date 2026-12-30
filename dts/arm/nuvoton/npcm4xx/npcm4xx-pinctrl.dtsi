@@ -55,7 +55,12 @@
 	pinctrl_sgpio0_default: sgpio0_default {};
 	pinctrl_sgpio1_default: sgpio1_default {};
 	pinctrl_emac_default: emac_default{};
+	pinctrl_sinouta_default: sinouta_default{};
 	pinctrl_sinoutb_default: sinoutb_default{};
+	pinctrl_sinoutc_default: sinoutc_default{};
+	pinctrl_sinoutd_default: sinoutd_default{};
+	pinctrl_sinoute_default: sinoute_default{};
+	pinctrl_sinoutf_default: sinoutf_default{};
 	pinctrl_pwm0_default: pwm0_default {};
 	pinctrl_pwm1_default: pwm1_default {};
 	pinctrl_pwm2_default: pwm2_default {};

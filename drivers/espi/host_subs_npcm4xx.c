@@ -102,6 +102,7 @@
 
 #include <assert.h>
 #include <drivers/espi.h>
+#include <drivers/espi_npcm4xx.h>
 #include <drivers/gpio.h>
 #include <drivers/clock_control.h>
 #include <kernel.h>
@@ -110,6 +111,9 @@
 #include "soc_host.h"
 #include "soc_espi.h"
 #include "soc_miwu.h"
+#if DT_HAS_COMPAT_STATUS_OKAY(nuvoton_npcm4xx_host_uart)
+#include <drivers/serial/uart_npcm4xx_host.h>
+#endif
 
 #include <logging/log.h>
 LOG_MODULE_REGISTER(host_sub_npcm4xx, LOG_LEVEL_ERR);
@@ -769,6 +773,30 @@ uint8_t host_c2h_read_io_cfg_reg(uint8_t reg_index)
 	return data_val;
 }
 
+/* SuperI/O Strapping Function Result Register (SIOSFR) */
+#define EC_CFG_IDX_SIOSFR          0x2F
+#define EC_CFG_SIOSFR_ESPI_EN      BIT(7)
+
+bool npcm4xx_host_is_espi_mode(void)
+{
+	struct c2h_reg *const inst_c2h = host_sub_cfg.inst_c2h;
+
+	/* Enable Core-to-Host access module */
+	inst_c2h->SIBCTRL |= BIT(NPCM4XX_SIBCTRL_CSAE);
+
+	/* ESPI_EN strap result: 0 = LPC interface, 1 = eSPI interface */
+	return (host_c2h_read_io_cfg_reg(EC_CFG_IDX_SIOSFR) &
+		EC_CFG_SIOSFR_ESPI_EN) != 0;
+}
+
+bool npcm4xx_host_pltrst_is_active(void)
+{
+	struct mswc_reg *const inst_mswc = host_sub_cfg.inst_mswc;
+
+	/* PLTRST_ACT is valid in both LPC and eSPI mode */
+	return IS_BIT_SET(inst_mswc->MSWCTL1, NPCM4XX_MSWCTL1_PLTRST_ACT);
+}
+
 /* Platform specific host sub modules functions */
 int npcm4xx_host_periph_read_request(enum lpc_peripheral_opcode op,
 								uint32_t *data)
@@ -880,6 +908,11 @@ int npcm4xx_host_periph_write_request(enum lpc_peripheral_opcode op,
 
 	return 0;
 }
+
+/* Select+activate the SuperIO LDN of a host UART node if it is enabled */
+#define HOST_UART_ACTIVATE(label)                                                                  \
+	COND_CODE_1(DT_NODE_HAS_STATUS(DT_NODELABEL(label), okay),                                 \
+		    (uart_npcm4xx_host_activate_ldn(DEVICE_DT_GET(DT_NODELABEL(label)));), ())
 
 void npcm4xx_host_init_subs_host_domain(void)
 {
@@ -1021,6 +1054,13 @@ void npcm4xx_host_init_subs_host_domain(void)
 		host_c2h_write_io_cfg_reg(EC_CFG_IDX_CTRL, 0x01);
 #endif
 	}
+
+	HOST_UART_ACTIVATE(host_uart_a);
+	HOST_UART_ACTIVATE(host_uart_b);
+	HOST_UART_ACTIVATE(host_uart_c);
+	HOST_UART_ACTIVATE(host_uart_d);
+	HOST_UART_ACTIVATE(host_uart_e);
+	HOST_UART_ACTIVATE(host_uart_f);
 
 	LOG_DBG("Hos sub-modules configurations are done!");
 }
